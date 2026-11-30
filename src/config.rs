@@ -1,5 +1,5 @@
 use directories::{ProjectDirs, UserDirs};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{fs, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -10,13 +10,68 @@ pub enum SearchType {
     Folders,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Serialize)]
 pub struct AppConfig {
-    pub search_directory: String,
+    pub search_roots: Vec<SearchRoot>,
     pub archive_directory: String,
     pub editor_path: String,
     pub search_type: SearchType,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SearchRoot {
+    pub path: String,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+impl SearchRoot {
+    pub fn search_path(&self) -> PathBuf {
+        expand_home(&self.path)
+    }
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct StoredAppConfig {
+    search_roots: Option<Vec<SearchRoot>>,
+    search_directory: Option<String>,
+    archive_directory: Option<String>,
+    editor_path: Option<String>,
+    search_type: Option<SearchType>,
+}
+
+impl<'de> Deserialize<'de> for AppConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let stored = StoredAppConfig::deserialize(deserializer)?;
+        let defaults = Self::default();
+        let search_roots = stored.search_roots.unwrap_or_else(|| {
+            let path = stored
+                .search_directory
+                .filter(|path| !path.trim().is_empty())
+                .unwrap_or_else(|| defaults.search_roots[0].path.clone());
+            vec![SearchRoot {
+                path,
+                enabled: true,
+            }]
+        });
+
+        Ok(Self {
+            search_roots,
+            archive_directory: stored
+                .archive_directory
+                .unwrap_or(defaults.archive_directory),
+            editor_path: stored.editor_path.unwrap_or(defaults.editor_path),
+            search_type: stored.search_type.unwrap_or(defaults.search_type),
+        })
+    }
 }
 
 impl Default for AppConfig {
@@ -32,7 +87,10 @@ impl Default for AppConfig {
             .unwrap_or_else(|| search_dir.join("Archive"));
 
         Self {
-            search_directory: search_dir.to_string_lossy().into_owned(),
+            search_roots: vec![SearchRoot {
+                path: search_dir.to_string_lossy().into_owned(),
+                enabled: true,
+            }],
             archive_directory: archive_dir.to_string_lossy().into_owned(),
             editor_path: String::new(),
             search_type: SearchType::All,
@@ -80,8 +138,12 @@ impl AppConfig {
         fs::write(path, contents).map_err(|error| error.to_string())
     }
 
-    pub fn search_path(&self) -> PathBuf {
-        expand_home(&self.search_directory)
+    pub fn search_paths(&self) -> Vec<PathBuf> {
+        self.search_roots
+            .iter()
+            .filter(|root| root.enabled)
+            .map(SearchRoot::search_path)
+            .collect()
     }
 
     pub fn archive_path(&self) -> PathBuf {

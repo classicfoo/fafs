@@ -1,5 +1,10 @@
 {
-  "search_directory": "~/Documents",
+  "search_roots": [
+    {
+      "path": "~/Documents",
+      "enabled": true
+    }
+  ],
   "archive_directory": "~/Archive",
   "editor_path": "",
   "search_type": "all"

@@ -4,7 +4,7 @@ mod actions;
 mod config;
 mod search;
 
-use config::{AppConfig, SearchType};
+use config::{AppConfig, SearchRoot, SearchType};
 use eframe::egui;
 use egui::{Color32, Key, RichText};
 use egui_extras::{Column, TableBuilder};
@@ -177,20 +177,37 @@ impl SearchApp {
     fn start_search(&mut self) {
         let generation = search::next_generation(&self.search_generation);
         let query = self.query.clone();
-        let root = self.config.search_path();
+        let roots = self.config.search_paths();
         let search_type = self.config.search_type;
         let tx = self.search_tx.clone();
         let latest = Arc::clone(&self.search_generation);
 
         self.last_submitted_query = query.clone();
         self.query_deadline = None;
+        if roots.is_empty() {
+            self.results.clear();
+            self.selected = None;
+            self.searching = false;
+            self.status = "No search directories enabled".to_owned();
+            return;
+        }
         self.searching = true;
-        self.status = format!("Searching {}…", root.display());
+        self.status = format!(
+            "Searching {} director{}…",
+            roots.len(),
+            if roots.len() == 1 { "y" } else { "ies" }
+        );
 
         std::thread::spawn(move || {
-            let result = search::scan(&root, &query, search_type, generation, &latest);
+            let result = search::scan(&roots, &query, search_type, generation, &latest);
             let _ = tx.send(SearchMessage { generation, result });
         });
+    }
+
+    fn save_config(&mut self) {
+        if let Err(error) = self.config.save() {
+            self.error = Some(format!("Could not save settings: {error}"));
+        }
     }
 
     fn poll_search(&mut self) {
@@ -358,23 +375,6 @@ impl SearchApp {
                     return;
                 };
 
-                ui.label("Search Directory");
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut draft.search_directory)
-                            .desired_width(360.0),
-                    );
-                    if ui.button("Browse…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_directory(draft.search_path())
-                            .pick_folder()
-                        {
-                            draft.search_directory = path.to_string_lossy().into_owned();
-                        }
-                    }
-                });
-
-                ui.add_space(8.0);
                 ui.label("Archive Directory");
                 ui.horizontal(|ui| {
                     ui.add(
@@ -433,14 +433,9 @@ impl SearchApp {
             self.settings_draft = None;
         }
         if save {
-            if let Some(draft) = self.settings_draft.clone() {
-                if !draft.search_path().is_dir() {
-                    self.error = Some(format!(
-                        "Search directory does not exist: {}",
-                        draft.search_path().display()
-                    ));
-                    self.settings_open = true;
-                } else if let Err(error) = draft.save() {
+            if let Some(mut draft) = self.settings_draft.clone() {
+                draft.search_roots = self.config.search_roots.clone();
+                if let Err(error) = draft.save() {
                     self.error = Some(format!("Could not save settings: {error}"));
                     self.settings_open = true;
                 } else {
@@ -560,6 +555,9 @@ impl eframe::App for SearchApp {
         let ctx = root_ui.ctx().clone();
         self.poll_search();
         let mut run_search_now = false;
+        let mut search_roots_changed = false;
+        let mut add_search_root = false;
+        let mut remove_search_root = None;
         let search_id = root_ui.make_persistent_id("search-query");
         let focused_before = ctx.memory(|memory| memory.focused());
         let search_had_focus = focused_before == Some(search_id);
@@ -587,7 +585,7 @@ impl eframe::App for SearchApp {
                         ui.vertical(|ui| {
                             ui.heading(RichText::new("Find files and folders").size(22.0).strong());
                             ui.label(
-                                RichText::new("Search names across your selected location")
+                                RichText::new("Search names across your selected directories")
                                     .color(MUTED),
                             );
                         });
@@ -640,66 +638,99 @@ impl eframe::App for SearchApp {
 
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Search in").strong());
-                        let path = self.config.search_path().display().to_string();
-                        let path_width = (ui.available_width() - 220.0).max(100.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(path_width, 24.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.add(
-                                    egui::Label::new(RichText::new(&path).color(MUTED)).truncate(),
-                                );
-                            },
+                        let enabled_count = self
+                            .config
+                            .search_roots
+                            .iter()
+                            .filter(|root| root.enabled)
+                            .count();
+                        let root_count = self.config.search_roots.len();
+                        ui.label(RichText::new("Search directories").strong());
+                        ui.label(
+                            RichText::new(format!("{enabled_count} of {root_count} included"))
+                                .color(MUTED)
+                                .small(),
                         );
-                        if ui.button("Change folder").clicked() {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .set_directory(self.config.search_path())
-                                .pick_folder()
-                            {
-                                self.config.search_directory = path.to_string_lossy().into_owned();
-                                if let Err(error) = self.config.save() {
-                                    self.error = Some(format!("Could not save settings: {error}"));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let search_type_label = match self.config.search_type {
+                                SearchType::All => "All items",
+                                SearchType::Folders => "Folders only",
+                            };
+                            ui.menu_button(search_type_label, |ui| {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.config.search_type,
+                                        SearchType::All,
+                                        "Files and folders",
+                                    )
+                                    .clicked()
+                                {
+                                    if let Err(error) = self.config.save() {
+                                        self.error = Some(error);
+                                    }
+                                    self.start_search();
+                                    ui.close();
                                 }
-                                self.start_search();
-                            }
-                        }
-
-                        let search_type_label = match self.config.search_type {
-                            SearchType::All => "All items",
-                            SearchType::Folders => "Folders only",
-                        };
-                        ui.menu_button(search_type_label, |ui| {
-                            if ui
-                                .selectable_value(
-                                    &mut self.config.search_type,
-                                    SearchType::All,
-                                    "Files and folders",
-                                )
-                                .clicked()
-                            {
-                                if let Err(error) = self.config.save() {
-                                    self.error = Some(error);
+                                if ui
+                                    .selectable_value(
+                                        &mut self.config.search_type,
+                                        SearchType::Folders,
+                                        "Folders only",
+                                    )
+                                    .clicked()
+                                {
+                                    if let Err(error) = self.config.save() {
+                                        self.error = Some(error);
+                                    }
+                                    self.start_search();
+                                    ui.close();
                                 }
-                                self.start_search();
-                                ui.close();
-                            }
-                            if ui
-                                .selectable_value(
-                                    &mut self.config.search_type,
-                                    SearchType::Folders,
-                                    "Folders only",
-                                )
-                                .clicked()
-                            {
-                                if let Err(error) = self.config.save() {
-                                    self.error = Some(error);
-                                }
-                                self.start_search();
-                                ui.close();
+                            });
+                            if ui.button("Add directory").clicked() {
+                                add_search_root = true;
                             }
                         });
                     });
+
+                    if self.config.search_roots.is_empty() {
+                        ui.label(
+                            RichText::new("No directories added. Add one to search.")
+                                .color(MUTED)
+                                .small(),
+                        );
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .max_height(112.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for (index, root) in
+                                    self.config.search_roots.iter_mut().enumerate()
+                                {
+                                    let path = root.path.clone();
+                                    ui.horizontal(|ui| {
+                                        if ui.checkbox(&mut root.enabled, "").changed() {
+                                            search_roots_changed = true;
+                                        }
+                                        let path_width = (ui.available_width() - 72.0).max(80.0);
+                                        ui.add_sized(
+                                            [path_width, 24.0],
+                                            egui::Label::new(
+                                                RichText::new(&path).color(MUTED),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(&path);
+                                        if ui
+                                            .small_button("Remove")
+                                            .on_hover_text("Remove this search directory")
+                                            .clicked()
+                                        {
+                                            remove_search_root = Some(index);
+                                        }
+                                    });
+                                }
+                            });
+                    }
                 ui.add_space(14.0);
                 ui.separator();
                 ui.add_space(8.0);
@@ -933,6 +964,32 @@ impl eframe::App for SearchApp {
                 });
             });
         });
+
+        if let Some(index) = remove_search_root {
+            self.config.search_roots.remove(index);
+            search_roots_changed = true;
+        }
+        if add_search_root && let Some(path) = rfd::FileDialog::new().pick_folder() {
+            let path = path.to_string_lossy().into_owned();
+            if self
+                .config
+                .search_roots
+                .iter()
+                .any(|root| root.search_path() == PathBuf::from(&path))
+            {
+                self.set_feedback("Directory is already in the list");
+            } else {
+                self.config.search_roots.push(SearchRoot {
+                    path,
+                    enabled: true,
+                });
+                search_roots_changed = true;
+            }
+        }
+        if search_roots_changed {
+            self.save_config();
+            self.start_search();
+        }
 
         self.result_focus_ids = current_result_focus_ids;
         if move_focus_to_search {
