@@ -260,7 +260,7 @@ impl SearchApp {
         self.feedback = Some((message.to_owned(), Instant::now() + Duration::from_secs(3)));
     }
 
-    fn run_pending_action(&mut self) {
+    fn run_pending_action(&mut self, ctx: &egui::Context) {
         let Some(action) = self.pending_action.take() else {
             return;
         };
@@ -316,6 +316,12 @@ impl SearchApp {
         match result {
             Ok(message) => {
                 self.error = None;
+                if matches!(
+                    action.kind,
+                    FileActionKind::Open | FileActionKind::OpenWithEditor
+                ) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
                 if matches!(action.kind, FileActionKind::Touch) {
                     self.start_search();
                 }
@@ -1055,7 +1061,7 @@ impl eframe::App for SearchApp {
             }
         }
 
-        self.run_pending_action();
+        self.run_pending_action(&ctx);
         self.show_settings(&ctx);
         self.show_rename_dialog(&ctx);
         self.show_delete_confirmation(&ctx);
