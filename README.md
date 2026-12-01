@@ -23,10 +23,23 @@ Download the latest portable [Search.exe](https://github.com/classicfoo/fafs/rel
 Install Rust with Cargo, then run:
 
 ```sh
+cargo check --locked
+cargo test --locked
 cargo build --release
 ```
 
-On Linux, the window system development packages for X11/Wayland and OpenGL are required. The GitHub Actions workflow builds on Ubuntu and Windows. On Windows, run the same Cargo command from a Rust toolchain prompt.
+On Linux, the window system development packages for X11/Wayland and OpenGL are required. On Windows, run the same Cargo commands from a Rust toolchain prompt. GitHub Actions runs `cargo check` and `cargo test` on pushes, pull requests, and manual CI runs using standard GitHub-hosted Ubuntu runners.
+
+## Releases
+
+Push a version tag such as `v1.0.0` to start an optimized Windows x64 build on a standard GitHub-hosted Windows runner:
+
+```sh
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+GitHub Actions publishes `search.exe` to a GitHub Release with generated release notes. Existing releases are retained. You can also run **Windows Release** manually from the Actions tab; the executable is then available as a workflow artifact for seven days, without creating a release. Cargo dependencies and build files are cached between runs. Release compilation runs in GitHub Actions rather than on the VPS.
 
 ## Settings
 

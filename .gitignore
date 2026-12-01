@@ -1,3 +1,11 @@
 /target/
+/search
+*.exe
+*.dll
+*.so
+*.dylib
+*.pdb
 *.log
 .DS_Store
+__pycache__/
+*.py[cod]
