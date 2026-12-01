@@ -8,6 +8,7 @@ pub enum SearchType {
     #[default]
     All,
     Folders,
+    Files,
 }
 
 #[derive(Clone, Debug, Serialize)]

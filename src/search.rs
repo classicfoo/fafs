@@ -71,6 +71,9 @@ pub fn scan(
             if search_type == SearchType::Folders && !is_folder {
                 continue;
             }
+            if search_type == SearchType::Files && is_folder {
+                continue;
+            }
 
             let name = entry.file_name().to_string_lossy().into_owned();
             let lowered = name.to_lowercase();

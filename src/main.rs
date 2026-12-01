@@ -7,7 +7,6 @@ mod search;
 use config::{AppConfig, SearchRoot, SearchType};
 use eframe::egui;
 use egui::{Color32, Key, RichText};
-use egui_extras::{Column, TableBuilder};
 use search::SearchResult;
 use std::{
     path::PathBuf,
@@ -19,13 +18,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CANVAS: Color32 = Color32::from_rgb(246, 248, 250);
+const CANVAS: Color32 = Color32::from_rgb(255, 255, 255);
 const SURFACE: Color32 = Color32::WHITE;
-const BORDER: Color32 = Color32::from_rgb(209, 217, 224);
+const BORDER: Color32 = Color32::from_rgb(220, 220, 220);
 const FOREGROUND: Color32 = Color32::from_rgb(31, 35, 40);
-const MUTED: Color32 = Color32::from_rgb(89, 99, 110);
-const BLUE: Color32 = Color32::from_rgb(9, 105, 218);
-const BLUE_TINT: Color32 = Color32::from_rgb(221, 244, 255);
+const MUTED: Color32 = Color32::from_rgb(104, 104, 104);
+const BLUE: Color32 = Color32::from_rgb(94, 105, 112);
+const BLUE_TINT: Color32 = Color32::from_rgb(239, 239, 239);
 const GREEN: Color32 = Color32::from_rgb(31, 136, 61);
 const RED: Color32 = Color32::from_rgb(207, 34, 46);
 
@@ -63,6 +62,7 @@ struct SearchApp {
     results: Vec<SearchResult>,
     selected: Option<PathBuf>,
     status: String,
+    search_started_at: Option<Instant>,
     feedback: Option<(String, Instant)>,
     error: Option<String>,
     searching: bool,
@@ -75,18 +75,147 @@ struct SearchApp {
     rename_value: String,
     confirm_delete: Option<PathBuf>,
     search_focus_requested: bool,
-    result_focus_ids: Vec<egui::Id>,
-    focus_first_result_when_ready: bool,
+    scroll_to_path: Option<PathBuf>,
 }
 
-fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.add(
-        egui::Button::new(RichText::new(label).color(Color32::WHITE))
-            .fill(GREEN)
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(31, 125, 56)))
-            .corner_radius(egui::CornerRadius::same(6))
-            .min_size(egui::vec2(84.0, 36.0)),
-    )
+fn paint_search_icon(ui: &mut egui::Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+    let stroke = egui::Stroke::new(1.6, color);
+    let center = rect.center() - egui::vec2(1.5, 1.5);
+    ui.painter().circle_stroke(center, 5.0, stroke);
+    ui.painter().line_segment(
+        [
+            center + egui::vec2(3.7, 3.7),
+            rect.right_bottom() - egui::vec2(1.0, 1.0),
+        ],
+        stroke,
+    );
+}
+
+fn paint_item_icon(ui: &mut egui::Ui, is_folder: bool) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+    let painter = ui.painter();
+    if is_folder {
+        let color = Color32::from_rgb(190, 148, 61);
+        let stroke = egui::Stroke::new(1.5, color);
+        painter.line_segment(
+            [
+                rect.left_top() + egui::vec2(2.0, 6.0),
+                rect.left_top() + egui::vec2(8.0, 6.0),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                rect.left_top() + egui::vec2(8.0, 6.0),
+                rect.left_top() + egui::vec2(10.0, 8.0),
+            ],
+            stroke,
+        );
+        painter.rect_stroke(
+            egui::Rect::from_min_max(
+                rect.left_top() + egui::vec2(2.0, 6.0),
+                rect.right_bottom() - egui::vec2(2.0, 3.0),
+            ),
+            egui::CornerRadius::same(2),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        let stroke = egui::Stroke::new(1.4, Color32::from_rgb(112, 119, 126));
+        let page = egui::Rect::from_min_max(
+            rect.left_top() + egui::vec2(4.0, 2.0),
+            rect.right_bottom() - egui::vec2(4.0, 2.0),
+        );
+        painter.rect_stroke(
+            page,
+            egui::CornerRadius::same(2),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+        painter.line_segment(
+            [
+                page.left_top() + egui::vec2(3.0, 6.0),
+                page.left_top() + egui::vec2(page.width() - 3.0, 6.0),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                page.left_top() + egui::vec2(3.0, 10.0),
+                page.left_top() + egui::vec2(page.width() - 3.0, 10.0),
+            ],
+            stroke,
+        );
+    }
+}
+
+fn highlighted_name(name: &str, query: &str) -> egui::text::LayoutJob {
+    let mut normalized = String::new();
+    let mut source_ranges = Vec::new();
+    for (start, character) in name.char_indices() {
+        let end = start + character.len_utf8();
+        for lowered in character.to_lowercase() {
+            normalized.push(lowered);
+            source_ranges.extend(std::iter::repeat_n(start..end, lowered.len_utf8()));
+        }
+    }
+
+    let mut matches = Vec::new();
+    for term in query.split_whitespace().map(str::to_lowercase) {
+        if term.is_empty() {
+            continue;
+        }
+        let mut offset = 0;
+        while offset < normalized.len() {
+            let Some(relative_start) = normalized[offset..].find(&term) else {
+                break;
+            };
+            let start = offset + relative_start;
+            let end = start + term.len();
+            if let (Some(first), Some(last)) = (
+                source_ranges.get(start),
+                end.checked_sub(1).and_then(|i| source_ranges.get(i)),
+            ) {
+                matches.push(first.start..last.end);
+            }
+            offset = end;
+        }
+    }
+    matches.sort_by_key(|range| range.start);
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+    for range in matches {
+        if let Some(previous) = merged.last_mut()
+            && range.start <= previous.end
+        {
+            previous.end = previous.end.max(range.end);
+        } else {
+            merged.push(range);
+        }
+    }
+
+    let normal = egui::text::TextFormat {
+        font_id: egui::FontId::proportional(14.0),
+        color: FOREGROUND,
+        ..Default::default()
+    };
+    let matched = egui::text::TextFormat {
+        background: Color32::from_rgb(255, 237, 188),
+        ..normal.clone()
+    };
+    let mut job = egui::text::LayoutJob::default();
+    let mut cursor = 0;
+    for range in merged {
+        if cursor < range.start {
+            job.append(&name[cursor..range.start], 0.0, normal.clone());
+        }
+        job.append(&name[range.clone()], 0.0, matched.clone());
+        cursor = range.end;
+    }
+    if cursor < name.len() {
+        job.append(&name[cursor..], 0.0, normal);
+    }
+    job
 }
 
 impl SearchApp {
@@ -113,17 +242,17 @@ impl SearchApp {
         visuals.widgets.inactive.weak_bg_fill = CANVAS;
         visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
         visuals.widgets.inactive.fg_stroke.color = FOREGROUND;
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(243, 244, 246);
-        visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(243, 244, 246);
+        visuals.widgets.hovered.bg_fill = Color32::from_rgb(246, 246, 246);
+        visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(246, 246, 246);
         visuals.widgets.hovered.bg_stroke =
-            egui::Stroke::new(1.0, Color32::from_rgb(175, 184, 193));
+            egui::Stroke::new(1.0, Color32::from_rgb(205, 205, 205));
         visuals.widgets.hovered.fg_stroke.color = FOREGROUND;
         visuals.widgets.active.bg_fill = BLUE_TINT;
         visuals.widgets.active.weak_bg_fill = BLUE_TINT;
-        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, BLUE);
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, BORDER);
         visuals.widgets.active.fg_stroke.color = FOREGROUND;
-        visuals.widgets.open.bg_fill = Color32::from_rgb(243, 244, 246);
-        visuals.widgets.open.weak_bg_fill = Color32::from_rgb(243, 244, 246);
+        visuals.widgets.open.bg_fill = Color32::from_rgb(246, 246, 246);
+        visuals.widgets.open.weak_bg_fill = Color32::from_rgb(246, 246, 246);
         visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, BORDER);
         visuals.widgets.open.fg_stroke.color = FOREGROUND;
         for widget in [
@@ -133,14 +262,14 @@ impl SearchApp {
             &mut visuals.widgets.active,
             &mut visuals.widgets.open,
         ] {
-            widget.corner_radius = egui::CornerRadius::same(6);
+            widget.corner_radius = egui::CornerRadius::same(4);
         }
 
         let mut style = (*cc.egui_ctx.style_of(egui::Theme::Light)).clone();
         style.visuals = visuals;
-        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-        style.spacing.button_padding = egui::vec2(12.0, 7.0);
-        style.spacing.interact_size = egui::vec2(40.0, 34.0);
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.button_padding = egui::vec2(9.0, 5.0);
+        style.spacing.interact_size = egui::vec2(32.0, 28.0);
         cc.egui_ctx.set_style_of(egui::Theme::Light, style);
         cc.egui_ctx.set_theme(egui::Theme::Light);
 
@@ -154,7 +283,8 @@ impl SearchApp {
             query_deadline: None,
             results: Vec::new(),
             selected: None,
-            status: "Ready".to_owned(),
+            status: String::new(),
+            search_started_at: None,
             feedback: None,
             error: warning,
             searching: false,
@@ -167,8 +297,7 @@ impl SearchApp {
             rename_value: String::new(),
             confirm_delete: None,
             search_focus_requested: false,
-            result_focus_ids: Vec::new(),
-            focus_first_result_when_ready: false,
+            scroll_to_path: None,
         };
         app.start_search();
         app
@@ -182,26 +311,53 @@ impl SearchApp {
         let tx = self.search_tx.clone();
         let latest = Arc::clone(&self.search_generation);
 
+        self.results.clear();
+        self.selected = None;
+        self.scroll_to_path = None;
+        self.error = None;
         self.last_submitted_query = query.clone();
         self.query_deadline = None;
+        if query.trim().is_empty() {
+            self.results.clear();
+            self.selected = None;
+            self.searching = false;
+            self.search_started_at = None;
+            self.status.clear();
+            return;
+        }
         if roots.is_empty() {
             self.results.clear();
             self.selected = None;
             self.searching = false;
-            self.status = "No search directories enabled".to_owned();
+            self.search_started_at = None;
+            self.status = "No locations included".to_owned();
             return;
         }
         self.searching = true;
-        self.status = format!(
-            "Searching {} director{}…",
-            roots.len(),
-            if roots.len() == 1 { "y" } else { "ies" }
-        );
+        self.status = "Searching…".to_owned();
+        self.search_started_at = Some(Instant::now());
 
         std::thread::spawn(move || {
             let result = search::scan(&roots, &query, search_type, generation, &latest);
             let _ = tx.send(SearchMessage { generation, result });
         });
+    }
+
+    fn query_edited(&mut self) {
+        let _ = search::next_generation(&self.search_generation);
+        self.results.clear();
+        self.selected = None;
+        self.scroll_to_path = None;
+        self.searching = false;
+        self.search_started_at = None;
+        self.status.clear();
+        self.error = None;
+        if self.query.trim().is_empty() {
+            self.last_submitted_query.clear();
+            self.query_deadline = None;
+        } else {
+            self.query_deadline = Some(Instant::now() + Duration::from_millis(220));
+        }
     }
 
     fn save_config(&mut self) {
@@ -216,13 +372,15 @@ impl SearchApp {
                 continue;
             }
             self.searching = false;
+            let duration_ms = self
+                .search_started_at
+                .take()
+                .map(|started| started.elapsed().as_millis())
+                .unwrap_or_default();
             match message.result {
                 Ok(results) => {
                     let count = results.len();
                     self.results = results;
-                    if self.results.is_empty() {
-                        self.focus_first_result_when_ready = false;
-                    }
                     if self
                         .selected
                         .as_ref()
@@ -230,13 +388,19 @@ impl SearchApp {
                     {
                         self.selected = None;
                     }
-                    self.status = format!("{count} result{}", if count == 1 { "" } else { "s" });
+                    if self.selected.is_none() {
+                        self.selected = self.results.first().map(|item| item.path.clone());
+                    }
+                    self.status = format!(
+                        "{count} result{} · {duration_ms} ms",
+                        if count == 1 { "" } else { "s" }
+                    );
                     self.error = None;
                 }
                 Err(error) => {
                     self.results.clear();
                     self.selected = None;
-                    self.status = "Search could not run".to_owned();
+                    self.status = "Search failed".to_owned();
                     self.error = Some(error);
                 }
             }
@@ -249,6 +413,39 @@ impl SearchApp {
             .iter()
             .find(|result| &result.path == selected)
             .cloned()
+    }
+
+    fn relative_location(&self, path: &PathBuf) -> String {
+        let root_match = self
+            .config
+            .search_roots
+            .iter()
+            .filter(|root| root.enabled)
+            .filter_map(|root| {
+                let root_path = root.search_path();
+                path.strip_prefix(&root_path).ok().map(|relative| {
+                    (
+                        root_path.components().count(),
+                        root_path,
+                        relative.to_path_buf(),
+                    )
+                })
+            })
+            .max_by_key(|(depth, _, _)| *depth);
+
+        let Some((_, root, relative)) = root_match else {
+            return path.parent().unwrap_or(path).display().to_string();
+        };
+        let parent = relative
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new(""));
+        if parent.as_os_str().is_empty() {
+            root.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| root.display().to_string())
+        } else {
+            parent.display().to_string()
+        }
     }
 
     fn queue_action(&mut self, kind: FileActionKind, path: PathBuf) {
@@ -416,13 +613,6 @@ impl SearchApp {
                     }
                 });
 
-                ui.add_space(8.0);
-                ui.label("Search Results");
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut draft.search_type, SearchType::All, "Files and folders");
-                    ui.radio_value(&mut draft.search_type, SearchType::Folders, "Folders only");
-                });
-
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if ui.button("Save Settings").clicked() {
@@ -441,6 +631,7 @@ impl SearchApp {
         if save {
             if let Some(mut draft) = self.settings_draft.clone() {
                 draft.search_roots = self.config.search_roots.clone();
+                draft.search_type = self.config.search_type;
                 if let Err(error) = draft.save() {
                     self.error = Some(format!("Could not save settings: {error}"));
                     self.settings_open = true;
@@ -549,9 +740,14 @@ impl SearchApp {
         let current = self
             .selected
             .as_ref()
-            .and_then(|path| self.results.iter().position(|item| &item.path == path))
-            .unwrap_or(0);
-        let next = (current as isize + delta).clamp(0, self.results.len() as isize - 1) as usize;
+            .and_then(|path| self.results.iter().position(|item| &item.path == path));
+        let next = match current {
+            Some(current) => {
+                (current as isize + delta).clamp(0, self.results.len() as isize - 1) as usize
+            }
+            None if delta < 0 => self.results.len() - 1,
+            None => 0,
+        };
         self.selected = Some(self.results[next].path.clone());
     }
 }
@@ -560,90 +756,99 @@ impl eframe::App for SearchApp {
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root_ui.ctx().clone();
         self.poll_search();
-        let mut run_search_now = false;
-        let mut search_roots_changed = false;
-        let mut add_search_root = false;
-        let mut remove_search_root = None;
+
+        let mut add_location = false;
+        let mut remove_location = None;
+        let mut roots_changed = false;
+        let mut filter_changed = false;
         let search_id = root_ui.make_persistent_id("search-query");
-        let focused_before = ctx.memory(|memory| memory.focused());
-        let search_had_focus = focused_before == Some(search_id);
-        let result_had_focus =
-            focused_before.is_some_and(|focused| self.result_focus_ids.contains(&focused));
-        let tab_pressed = ctx.input(|input| input.key_pressed(Key::Tab));
-        let enter_pressed = ctx.input(|input| input.key_pressed(Key::Enter));
-        let move_focus_to_search = tab_pressed && result_had_focus;
-        let move_focus_to_results = search_had_focus && (tab_pressed || enter_pressed);
-        let mut current_result_focus_ids = Vec::new();
-        let mut first_result_focus_id = None;
+
         root_ui
             .painter()
             .rect_filled(root_ui.max_rect(), egui::CornerRadius::ZERO, CANVAS);
 
-        root_ui.vertical(|ui| {
-            ui.add_space(4.0);
-            egui::Frame::new()
-                .fill(SURFACE)
-                .stroke(egui::Stroke::new(1.0, BORDER))
-                .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(egui::Margin::same(16))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.heading(RichText::new("Find files and folders").size(22.0).strong());
-                            ui.label(
-                                RichText::new("Search names across your selected directories")
-                                    .color(MUTED),
+        egui::Frame::new()
+            .fill(SURFACE)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(14))
+            .show(root_ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(ui.available_height());
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+
+                let mut query_changed = false;
+                egui::Frame::new()
+                    .fill(Color32::WHITE)
+                    .stroke(egui::Stroke::new(1.0, BORDER))
+                    .corner_radius(egui::CornerRadius::same(6))
+                    .inner_margin(egui::Margin::symmetric(9, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            paint_search_icon(ui, MUTED);
+                            let text_width = (ui.available_width() - 32.0).max(100.0);
+                            let search = ui.add_sized(
+                                [text_width, 30.0],
+                                egui::TextEdit::singleline(&mut self.query)
+                                    .id(search_id)
+                                    .frame(egui::Frame::NONE)
+                                    .margin(egui::Margin::symmetric(0, 0))
+                                    .hint_text("Search files and folders"),
                             );
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Settings").clicked() {
-                                self.settings_draft = Some(self.config.clone());
-                                self.settings_open = true;
+                            if !self.search_focus_requested {
+                                search.request_focus();
+                                self.search_focus_requested = true;
+                            }
+                            query_changed = search.changed();
+
+                            if !self.query.is_empty() {
+                                let clear =
+                                    ui.add_sized([24.0, 26.0], egui::Button::new("×").frame(false));
+                                if clear.clicked() {
+                                    self.query.clear();
+                                    query_changed = true;
+                                    search.request_focus();
+                                }
                             }
                         });
                     });
 
-                    ui.add_space(12.0);
-                    ui.label(RichText::new("Name or keywords").strong());
-                    ui.horizontal(|ui| {
-                        let field_width = (ui.available_width() - 166.0).max(160.0);
-                        let search = ui.add_sized(
-                            [field_width, 38.0],
-                            egui::TextEdit::singleline(&mut self.query)
-                                .id(search_id)
-                                .hint_text("For example: ramada resort"),
-                        );
-                        if !self.search_focus_requested {
-                            search.request_focus();
-                            self.search_focus_requested = true;
-                        }
-                        if search.gained_focus()
-                            && !self.query.is_empty()
-                            && !ui.input(|input| {
-                                input.pointer.button_pressed(egui::PointerButton::Primary)
-                            })
-                            && let Some(mut state) = egui::TextEdit::load_state(&ctx, search.id)
-                        {
-                            state.cursor.set_char_range(Some(
-                                egui::text::CCursorRange::select_all_str(&self.query),
-                            ));
-                            state.store(&ctx, search.id);
-                            ctx.request_repaint();
-                        }
-                        if search.changed() {
-                            self.query_deadline = Some(Instant::now() + Duration::from_millis(220));
-                        }
-                        if !self.query.is_empty() && ui.button("Clear").clicked() {
-                            self.query.clear();
-                            self.query_deadline = Some(Instant::now() + Duration::from_millis(220));
-                        }
-                        if primary_button(ui, "Search").clicked() {
-                            run_search_now = true;
-                        }
-                    });
+                if query_changed {
+                    self.query_edited();
+                }
 
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
+                ui.add_space(5.0);
+                ui.horizontal(|ui| {
+                    for (search_type, label) in [
+                        (SearchType::All, "All"),
+                        (SearchType::Folders, "Folders"),
+                        (SearchType::Files, "Files"),
+                    ] {
+                        let selected = self.config.search_type == search_type;
+                        if ui
+                            .add(
+                                egui::Button::new(label)
+                                    .selected(selected)
+                                    .frame(false)
+                                    .corner_radius(egui::CornerRadius::same(5)),
+                            )
+                            .clicked()
+                            && !selected
+                        {
+                            self.config.search_type = search_type;
+                            filter_changed = true;
+                        }
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let settings = ui.button("⚙").on_hover_text("Settings");
+                        if settings.clicked() {
+                            self.settings_draft = Some(self.config.clone());
+                            self.settings_open = true;
+                        }
+
+                        ui.add_space(6.0);
                         let enabled_count = self
                             .config
                             .search_roots
@@ -651,331 +856,226 @@ impl eframe::App for SearchApp {
                             .filter(|root| root.enabled)
                             .count();
                         let root_count = self.config.search_roots.len();
-                        ui.label(RichText::new("Search directories").strong());
-                        ui.label(
-                            RichText::new(format!("{enabled_count} of {root_count} included"))
-                                .color(MUTED)
-                                .small(),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let search_type_label = match self.config.search_type {
-                                SearchType::All => "All items",
-                                SearchType::Folders => "Folders only",
-                            };
-                            ui.menu_button(search_type_label, |ui| {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.config.search_type,
-                                        SearchType::All,
-                                        "Files and folders",
-                                    )
-                                    .clicked()
-                                {
-                                    if let Err(error) = self.config.save() {
-                                        self.error = Some(error);
-                                    }
-                                    self.start_search();
-                                    ui.close();
-                                }
-                                if ui
-                                    .selectable_value(
-                                        &mut self.config.search_type,
-                                        SearchType::Folders,
-                                        "Folders only",
-                                    )
-                                    .clicked()
-                                {
-                                    if let Err(error) = self.config.save() {
-                                        self.error = Some(error);
-                                    }
-                                    self.start_search();
-                                    ui.close();
-                                }
-                            });
-                            if ui.button("Add directory").clicked() {
-                                add_search_root = true;
-                            }
-                        });
-                    });
+                        ui.menu_button(
+                            format!("{enabled_count} of {root_count} locations"),
+                            |ui| {
+                                ui.set_min_width(340.0);
+                                ui.label(RichText::new("Search locations").strong());
+                                ui.separator();
 
-                    if self.config.search_roots.is_empty() {
-                        ui.label(
-                            RichText::new("No directories added. Add one to search.")
-                                .color(MUTED)
-                                .small(),
-                        );
-                    } else {
-                        egui::ScrollArea::vertical()
-                            .max_height(112.0)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                for (index, root) in
-                                    self.config.search_roots.iter_mut().enumerate()
+                                if self.config.search_roots.is_empty() {
+                                    ui.label(
+                                        RichText::new("No locations added yet")
+                                            .color(MUTED)
+                                            .small(),
+                                    );
+                                }
+
+                                for (index, root) in self.config.search_roots.iter_mut().enumerate()
                                 {
+                                    let display_name = root
+                                        .search_path()
+                                        .file_name()
+                                        .map(|name| name.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| root.path.clone());
                                     let path = root.path.clone();
                                     ui.horizontal(|ui| {
                                         if ui.checkbox(&mut root.enabled, "").changed() {
-                                            search_roots_changed = true;
+                                            roots_changed = true;
                                         }
-                                        let path_width = (ui.available_width() - 72.0).max(80.0);
-                                        ui.add_sized(
-                                            [path_width, 24.0],
-                                            egui::Label::new(
-                                                RichText::new(&path).color(MUTED),
-                                            )
-                                            .truncate(),
-                                        )
-                                        .on_hover_text(&path);
-                                        if ui
-                                            .small_button("Remove")
-                                            .on_hover_text("Remove this search directory")
-                                            .clicked()
-                                        {
-                                            remove_search_root = Some(index);
-                                        }
+                                        ui.vertical(|ui| {
+                                            ui.add(egui::Label::new(display_name).truncate());
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&path).color(MUTED).small(),
+                                                )
+                                                .truncate(),
+                                            );
+                                        });
+                                        ui.menu_button("⋯", |ui| {
+                                            if ui.button("Remove location").clicked() {
+                                                remove_location = Some(index);
+                                                ui.close();
+                                            }
+                                        });
                                     });
                                 }
-                            });
-                    }
-                ui.add_space(14.0);
-                ui.separator();
-                ui.add_space(8.0);
 
-            if let Some(error) = self.error.clone() {
-                ui.add_space(4.0);
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(255, 242, 242))
-                    .stroke(egui::Stroke::new(1.0, Color32::from_rgb(255, 201, 201)))
-                    .corner_radius(egui::CornerRadius::same(6))
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(error).color(RED));
-                            if ui.small_button("Dismiss").clicked() {
-                                self.error = None;
-                            }
-                        });
-                    });
-            }
-
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.heading(RichText::new("Results").size(17.0).strong());
-                            ui.label(
-                                RichText::new("Select an item to see available actions")
-                                    .color(MUTED)
-                                    .small(),
-                            );
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if let Some(item) = self.selected_result() {
-                                ui.menu_button("Actions", |ui| {
-                                    for (label, kind) in [
-                                        ("Open", FileActionKind::Open),
-                                        ("Copy Path", FileActionKind::CopyPath),
-                                        ("Copy Filename", FileActionKind::CopyFilename),
-                                        ("Open in File Manager", FileActionKind::Reveal),
-                                        ("Rename…", FileActionKind::Rename),
-                                        ("Move to Archive", FileActionKind::Archive),
-                                    ] {
-                                        if ui.button(label).clicked() {
-                                            self.pending_action = Some(FileAction {
-                                                kind,
-                                                path: item.path.clone(),
-                                            });
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                            } else if !self.results.is_empty() {
-                                ui.label(
-                                    RichText::new("Double-click to open · right-click for actions")
-                                        .color(MUTED)
-                                        .small(),
-                                );
-                            }
-                            let count = self.results.len();
-                            egui::Frame::new()
-                                .fill(CANVAS)
-                                .corner_radius(egui::CornerRadius::same(12))
-                                .inner_margin(egui::Margin::symmetric(9, 4))
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new(format!("{count}")).strong());
-                                });
-                        });
-                    });
-
-                    ui.add_space(10.0);
-                    if !self.results.is_empty() {
-                        TableBuilder::new(ui)
-                            .id_salt("search-results-table")
-                            .striped(true)
-                            .resizable(true)
-                            .sense(egui::Sense::click())
-                            .column(Column::initial(310.0).at_least(150.0).resizable(true))
-                            .column(Column::initial(110.0).at_least(85.0))
-                            .column(Column::remainder())
-                            .header(34.0, |mut header| {
-                                header.col(|ui| {
-                                    ui.label(RichText::new("Name").strong().color(MUTED));
-                                });
-                                header.col(|ui| {
-                                    ui.label(RichText::new("Type").strong().color(MUTED));
-                                });
-                                header.col(|ui| {
-                                    ui.label(RichText::new("Location").strong().color(MUTED));
-                                });
-                            })
-                            .body(|body| {
-                                body.rows(40.0, self.results.len(), |mut row| {
-                                    let index = row.index();
-                                    let Some(item) = self.results.get(index).cloned() else {
-                                        return;
-                                    };
-                                    let selected = self.selected.as_ref() == Some(&item.path);
-                                    row.set_selected(selected);
-                                    let mut name_widget_response = None;
-                                    let (_, _name_cell_response) = row.col(|ui| {
-                                        name_widget_response = Some(ui.add_sized(
-                                            ui.available_size(),
-                                            egui::Button::new(
-                                                RichText::new(&item.name).color(FOREGROUND),
-                                            )
-                                            .frame(false)
-                                            .wrap(),
-                                        ));
-                                    });
-                                    let name_response = name_widget_response
-                                        .expect("the result name button should be created");
-                                    current_result_focus_ids.push(name_response.id);
-                                    if index == 0 {
-                                        first_result_focus_id = Some(name_response.id);
-                                    }
-                                    let (_, type_response) = row.col(|ui| {
-                                        let (label, tint) = if item.is_folder {
-                                            ("Folder", Color32::from_rgb(221, 244, 255))
-                                        } else {
-                                            ("File", CANVAS)
-                                        };
-                                        egui::Frame::new()
-                                            .fill(tint)
-                                            .corner_radius(egui::CornerRadius::same(10))
-                                            .inner_margin(egui::Margin::symmetric(8, 3))
-                                            .show(ui, |ui| {
-                                                ui.label(
-                                                    RichText::new(label)
-                                                        .color(if item.is_folder {
-                                                            BLUE
-                                                        } else {
-                                                            MUTED
-                                                        })
-                                                        .small(),
-                                                );
-                                            });
-                                    });
-                                    let (_, location_response) = row.col(|ui| {
-                                        let location = item
-                                            .path
-                                            .parent()
-                                            .unwrap_or(&item.path)
-                                            .display()
-                                            .to_string();
-                                        ui.add(
-                                            egui::Label::new(RichText::new(&location).color(MUTED))
-                                                .truncate(),
-                                        );
-                                    });
-                                    let response = row.response();
-                                    if name_response.clicked() || response.clicked() {
-                                        self.selected = Some(item.path.clone());
-                                        ctx.memory_mut(|memory| {
-                                            memory.request_focus(name_response.id)
-                                        });
-                                    }
-                                    if name_response.double_clicked()
-                                        || type_response.double_clicked()
-                                        || location_response.double_clicked()
-                                    {
-                                        self.pending_action = Some(FileAction {
-                                            kind: FileActionKind::Open,
-                                            path: item.path.clone(),
-                                        });
-                                    }
-                                    name_response.context_menu(|ui| {
-                                        Self::show_context_menu(ui, &item, &mut self.pending_action)
-                                    });
-                                    type_response.context_menu(|ui| {
-                                        Self::show_context_menu(ui, &item, &mut self.pending_action)
-                                    });
-                                    location_response.context_menu(|ui| {
-                                        Self::show_context_menu(ui, &item, &mut self.pending_action)
-                                    });
-                                });
-                            });
-                    } else {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(
-                                ui.available_width(),
-                                (ui.available_height() - 12.0).max(220.0),
-                            ),
-                            egui::Layout::top_down(egui::Align::Center),
-                            |ui| {
-                                ui.centered_and_justified(|ui| {
-                                    ui.vertical_centered(|ui| {
-                                        ui.label(
-                                            RichText::new(if self.searching {
-                                                "Searching your files…"
-                                            } else {
-                                                "No matching files or folders"
-                                            })
-                                            .size(16.0)
-                                            .strong(),
-                                        );
-                                        ui.label(
-                                            RichText::new(if self.searching {
-                                                "Results will appear here"
-                                            } else {
-                                                "Try a different name or search location"
-                                            })
-                                            .color(MUTED),
-                                        );
-                                    });
-                                });
+                                ui.separator();
+                                if ui.button("+  Add location").clicked() {
+                                    add_location = true;
+                                    ui.close();
+                                }
                             },
                         );
-                    }
+                        ui.add_space(5.0);
+                        paint_item_icon(ui, true);
+                    });
                 });
 
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if let Some((message, expires)) = &self.feedback {
-                    if Instant::now() < *expires {
-                        ui.label(RichText::new("✓").color(GREEN).strong());
-                        ui.label(RichText::new(message).color(GREEN));
-                    }
-                } else {
-                    ui.label(
-                        RichText::new("Enter to view results · Tab to switch between search and results · ↑/↓ to select · F2 to rename")
-                            .color(MUTED)
-                            .size(11.0),
-                    );
+                ui.add_space(4.0);
+                ui.separator();
+
+                if let Some(error) = self.error.clone() {
+                    ui.horizontal(|ui| {
+                        ui.colored_label(RED, error);
+                        if ui.small_button("×").clicked() {
+                            self.error = None;
+                        }
+                    });
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.searching {
-                        ui.spinner();
-                        ui.label(RichText::new("Searching…").color(MUTED).small());
+
+                let query_is_empty = self.query.trim().is_empty();
+                let result_height = (ui.available_height() - 34.0).max(70.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), result_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        if query_is_empty {
+                            return;
+                        }
+
+                        let selected_index = self.scroll_to_path.as_ref().and_then(|path| {
+                            self.results.iter().position(|item| &item.path == path)
+                        });
+                        let mut scroll_area = egui::ScrollArea::vertical()
+                            .id_salt("search-results")
+                            .auto_shrink([false, false]);
+                        if let Some(index) = selected_index {
+                            scroll_area = scroll_area.vertical_scroll_offset(index as f32 * 50.0);
+                        }
+
+                        if self.results.is_empty() {
+                            scroll_area.show(ui, |ui| {
+                                ui.centered_and_justified(|ui| {
+                                    if self.searching {
+                                        ui.horizontal(|ui| {
+                                            ui.spinner();
+                                            ui.label(RichText::new("Searching…").color(MUTED));
+                                        });
+                                    } else {
+                                        ui.label(
+                                            RichText::new("No matching files or folders")
+                                                .color(MUTED),
+                                        );
+                                    }
+                                });
+                            });
+                        } else {
+                            scroll_area.show_rows(
+                                ui,
+                                44.0,
+                                self.results.len(),
+                                |ui, visible_rows| {
+                                    for index in visible_rows {
+                                        let Some(item) = self.results.get(index).cloned() else {
+                                            continue;
+                                        };
+                                        let selected = self.selected.as_ref() == Some(&item.path);
+                                        let (rect, response) = ui.allocate_exact_size(
+                                            egui::vec2(ui.available_width(), 44.0),
+                                            egui::Sense::click(),
+                                        );
+                                        let row_fill = if selected {
+                                            Color32::from_rgb(238, 238, 238)
+                                        } else if response.hovered() {
+                                            Color32::from_rgb(246, 246, 246)
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        };
+                                        if row_fill != Color32::TRANSPARENT {
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                egui::CornerRadius::same(5),
+                                                row_fill,
+                                            );
+                                        }
+
+                                        let mut row_ui = ui.new_child(
+                                            egui::UiBuilder::new()
+                                                .id_salt(("search-result", index))
+                                                .max_rect(rect)
+                                                .layout(egui::Layout::left_to_right(
+                                                    egui::Align::Center,
+                                                )),
+                                        );
+                                        row_ui.add_space(8.0);
+                                        paint_item_icon(&mut row_ui, item.is_folder);
+                                        row_ui.add_space(7.0);
+                                        row_ui.vertical(|ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.spacing_mut().item_spacing.y = 1.0;
+                                            ui.add(
+                                                egui::Label::new(highlighted_name(
+                                                    &item.name,
+                                                    &self.query,
+                                                ))
+                                                .truncate(),
+                                            );
+                                            let location = self.relative_location(&item.path);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(location).color(MUTED).size(12.0),
+                                                )
+                                                .truncate()
+                                                .sense(egui::Sense::hover()),
+                                            );
+                                        });
+
+                                        if response.clicked() {
+                                            self.selected = Some(item.path.clone());
+                                        }
+                                        if response.double_clicked() {
+                                            self.pending_action = Some(FileAction {
+                                                kind: FileActionKind::Open,
+                                                path: item.path.clone(),
+                                            });
+                                        }
+                                        response.context_menu(|ui| {
+                                            Self::show_context_menu(
+                                                ui,
+                                                &item,
+                                                &mut self.pending_action,
+                                            );
+                                        });
+                                    }
+                                },
+                            );
+                            if selected_index.is_some() {
+                                self.scroll_to_path = None;
+                            }
+                        }
+                    },
+                );
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if let Some((message, expires)) = &self.feedback {
+                        if Instant::now() < *expires {
+                            ui.label(RichText::new("✓").color(GREEN).strong());
+                            ui.label(RichText::new(message).color(GREEN).small());
+                        } else {
+                            ui.label(RichText::new(&self.status).color(MUTED).small());
+                        }
                     } else {
                         ui.label(RichText::new(&self.status).color(MUTED).small());
                     }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("↑↓ Navigate  ·  Enter Open  ·  F2 Rename")
+                                .color(MUTED)
+                                .size(11.0),
+                        );
+                    });
                 });
             });
-        });
 
-        if let Some(index) = remove_search_root {
+        if let Some(index) = remove_location {
             self.config.search_roots.remove(index);
-            search_roots_changed = true;
+            roots_changed = true;
         }
-        if add_search_root && let Some(path) = rfd::FileDialog::new().pick_folder() {
+        if add_location && let Some(path) = rfd::FileDialog::new().pick_folder() {
             let path = path.to_string_lossy().into_owned();
             if self
                 .config
@@ -983,80 +1083,45 @@ impl eframe::App for SearchApp {
                 .iter()
                 .any(|root| root.search_path() == PathBuf::from(&path))
             {
-                self.set_feedback("Directory is already in the list");
+                self.set_feedback("Location is already in the list");
             } else {
                 self.config.search_roots.push(SearchRoot {
                     path,
                     enabled: true,
                 });
-                search_roots_changed = true;
+                roots_changed = true;
             }
         }
-        if search_roots_changed {
+        if roots_changed || filter_changed {
             self.save_config();
             self.start_search();
         }
 
-        self.result_focus_ids = current_result_focus_ids;
-        if move_focus_to_search {
-            self.focus_first_result_when_ready = false;
-            self.selected = None;
-            ctx.memory_mut(|memory| memory.request_focus(search_id));
-            if !self.query.is_empty()
-                && let Some(mut state) = egui::TextEdit::load_state(&ctx, search_id)
-            {
-                state
-                    .cursor
-                    .set_char_range(Some(egui::text::CCursorRange::select_all_str(&self.query)));
-                state.store(&ctx, search_id);
-                ctx.request_repaint();
-            }
-        } else if move_focus_to_results {
-            self.focus_first_result_when_ready = true;
-            if self.query != self.last_submitted_query || self.query_deadline.is_some() {
-                run_search_now = true;
-            }
-        }
-
-        if run_search_now {
-            self.start_search();
-        } else if let Some(deadline) = self.query_deadline {
-            if Instant::now() >= deadline && self.query != self.last_submitted_query {
-                self.start_search();
-            } else if self.query != self.last_submitted_query {
-                ctx.request_repaint_after(Duration::from_millis(40));
-            }
-        }
-
-        if self.focus_first_result_when_ready
-            && !self.searching
-            && let Some(first_id) = first_result_focus_id
-            && let Some(first_result) = self.results.first()
-        {
-            self.selected = Some(first_result.path.clone());
-            ctx.memory_mut(|memory| memory.request_focus(first_id));
-            self.focus_first_result_when_ready = false;
-        }
-
-        let enter_opens_result = enter_pressed
-            && !search_had_focus
-            && !ctx.any_popup_open()
-            && (result_had_focus || !ctx.egui_wants_keyboard_input());
-        if enter_opens_result && let Some(item) = self.selected_result() {
-            self.queue_action(FileActionKind::Open, item.path);
-        }
-
-        if !ctx.egui_wants_keyboard_input()
-            && !ctx.any_popup_open()
-            && !(search_had_focus && enter_pressed)
-        {
+        let popup_open = ctx.any_popup_open();
+        let modal_open =
+            self.settings_open || self.rename_target.is_some() || self.confirm_delete.is_some();
+        if !popup_open && !modal_open {
             if ctx.input(|input| input.key_pressed(Key::ArrowDown)) {
                 self.move_selection(1);
+                self.scroll_to_path = self.selected.clone();
             } else if ctx.input(|input| input.key_pressed(Key::ArrowUp)) {
                 self.move_selection(-1);
-            } else if ctx.input(|input| input.key_pressed(Key::F2)) {
-                if let Some(item) = self.selected_result() {
-                    self.queue_action(FileActionKind::Rename, item.path);
+                self.scroll_to_path = self.selected.clone();
+            }
+
+            if ctx.input(|input| input.key_pressed(Key::F2))
+                && let Some(item) = self.selected_result()
+            {
+                self.queue_action(FileActionKind::Rename, item.path);
+            }
+
+            if ctx.input(|input| input.key_pressed(Key::Enter)) {
+                if self.query.trim().is_empty() {
+                    // An empty query never opens a result.
+                } else if self.query != self.last_submitted_query || self.query_deadline.is_some() {
+                    self.start_search();
+                } else if let Some(item) = self.selected_result() {
+                    self.queue_action(FileActionKind::Open, item.path);
                 }
             }
         }
@@ -1069,6 +1134,15 @@ impl eframe::App for SearchApp {
         if self.searching {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
+        if let Some(deadline) = self.query_deadline
+            && self.query != self.last_submitted_query
+        {
+            if Instant::now() >= deadline {
+                self.start_search();
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(40));
+            }
+        }
         if self
             .feedback
             .as_ref()
@@ -1080,7 +1154,6 @@ impl eframe::App for SearchApp {
         }
     }
 }
-
 fn main() -> eframe::Result<()> {
     env_logger::init();
     let icon_image =
@@ -1098,8 +1171,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Search")
             .with_icon(app_icon)
-            .with_inner_size([1080.0, 700.0])
-            .with_min_inner_size([720.0, 420.0]),
+            .with_inner_size([800.0, 450.0])
+            .with_min_inner_size([620.0, 340.0]),
         centered: true,
         ..Default::default()
     };
