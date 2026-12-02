@@ -173,6 +173,22 @@ fn highlighted_name(name: &str, query: &str) -> egui::text::LayoutJob {
 impl SearchApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut fonts = egui::FontDefinitions::default();
+        #[cfg(target_os = "windows")]
+        if let Some(windows_dir) = std::env::var_os("WINDIR") {
+            let segoe_ui_path = PathBuf::from(windows_dir).join("Fonts").join("segoeui.ttf");
+            if let Ok(font_data) = std::fs::read(segoe_ui_path) {
+                const SEGOE_UI: &str = "Segoe UI";
+                fonts.font_data.insert(
+                    SEGOE_UI.to_owned(),
+                    egui::FontData::from_owned(font_data).into(),
+                );
+                if let Some(proportional_fonts) =
+                    fonts.families.get_mut(&egui::FontFamily::Proportional)
+                {
+                    proportional_fonts.insert(0, SEGOE_UI.to_owned());
+                }
+            }
+        }
         egui_phosphor::add_to_fonts(&mut fonts, PhosphorVariant::Regular);
         cc.egui_ctx.set_fonts(fonts);
 
