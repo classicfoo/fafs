@@ -175,17 +175,22 @@ impl SearchApp {
         let mut fonts = egui::FontDefinitions::default();
         #[cfg(target_os = "windows")]
         if let Some(windows_dir) = std::env::var_os("WINDIR") {
-            let segoe_ui_path = PathBuf::from(windows_dir).join("Fonts").join("segoeui.ttf");
-            if let Ok(font_data) = std::fs::read(segoe_ui_path) {
-                const SEGOE_UI: &str = "Segoe UI";
-                fonts.font_data.insert(
-                    SEGOE_UI.to_owned(),
-                    egui::FontData::from_owned(font_data).into(),
-                );
-                if let Some(proportional_fonts) =
-                    fonts.families.get_mut(&egui::FontFamily::Proportional)
-                {
-                    proportional_fonts.insert(0, SEGOE_UI.to_owned());
+            let windows_fonts = PathBuf::from(windows_dir).join("Fonts");
+            for (font_name, file_name) in [
+                ("Segoe UI Variable", "SegUIVar.ttf"),
+                ("Segoe UI", "segoeui.ttf"),
+            ] {
+                if let Ok(font_data) = std::fs::read(windows_fonts.join(file_name)) {
+                    fonts.font_data.insert(
+                        font_name.to_owned(),
+                        egui::FontData::from_owned(font_data).into(),
+                    );
+                    if let Some(proportional_fonts) =
+                        fonts.families.get_mut(&egui::FontFamily::Proportional)
+                    {
+                        proportional_fonts.insert(0, font_name.to_owned());
+                    }
+                    break;
                 }
             }
         }
