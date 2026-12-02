@@ -756,7 +756,8 @@ impl eframe::App for SearchApp {
                                     .id(search_id)
                                     .frame(egui::Frame::NONE)
                                     .margin(egui::Margin::symmetric(0, 0))
-                                    .align(egui::Align2::LEFT_CENTER)
+                                    .horizontal_align(egui::Align::Min)
+                                    .vertical_align(egui::Align::Center)
                                     .hint_text("Search files and folders"),
                             );
                             if !self.search_focus_requested {
@@ -768,9 +769,12 @@ impl eframe::App for SearchApp {
                                 && let Some(mut state) =
                                     egui::text_edit::TextEdit::load_state(ui.ctx(), search.id)
                             {
-                                state.cursor.set_char_range(Some(
-                                    egui::text::CCursorRange::select_all_str(&self.query),
-                                ));
+                                state
+                                    .cursor
+                                    .set_char_range(Some(egui::text::CCursorRange::two(
+                                        egui::text::CCursor::new(0),
+                                        egui::text::CCursor::new(self.query.chars().count()),
+                                    )));
                                 state.store(ui.ctx(), search.id);
                             }
                             query_changed = search.changed();
