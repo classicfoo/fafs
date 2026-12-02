@@ -7,6 +7,7 @@ mod search;
 use config::{AppConfig, SearchRoot, SearchType};
 use eframe::egui;
 use egui::{Color32, Key, RichText};
+use egui_phosphor::{Variant as PhosphorVariant, regular as phosphor};
 use search::SearchResult;
 use std::{
     path::PathBuf,
@@ -79,75 +80,26 @@ struct SearchApp {
 }
 
 fn paint_search_icon(ui: &mut egui::Ui, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-    let stroke = egui::Stroke::new(1.6, color);
-    let center = rect.center() - egui::vec2(1.5, 1.5);
-    ui.painter().circle_stroke(center, 5.0, stroke);
-    ui.painter().line_segment(
-        [
-            center + egui::vec2(3.7, 3.7),
-            rect.right_bottom() - egui::vec2(1.0, 1.0),
-        ],
-        stroke,
+    ui.add_sized(
+        [18.0, 18.0],
+        egui::Label::new(
+            RichText::new(phosphor::MAGNIFYING_GLASS)
+                .size(16.0)
+                .color(color),
+        ),
     );
 }
 
 fn paint_item_icon(ui: &mut egui::Ui, is_folder: bool) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
-    let painter = ui.painter();
-    if is_folder {
-        let color = Color32::from_rgb(190, 148, 61);
-        let stroke = egui::Stroke::new(1.5, color);
-        painter.line_segment(
-            [
-                rect.left_top() + egui::vec2(2.0, 6.0),
-                rect.left_top() + egui::vec2(8.0, 6.0),
-            ],
-            stroke,
-        );
-        painter.line_segment(
-            [
-                rect.left_top() + egui::vec2(8.0, 6.0),
-                rect.left_top() + egui::vec2(10.0, 8.0),
-            ],
-            stroke,
-        );
-        painter.rect_stroke(
-            egui::Rect::from_min_max(
-                rect.left_top() + egui::vec2(2.0, 6.0),
-                rect.right_bottom() - egui::vec2(2.0, 3.0),
-            ),
-            egui::CornerRadius::same(2),
-            stroke,
-            egui::StrokeKind::Inside,
-        );
+    let (icon, color) = if is_folder {
+        (phosphor::FOLDER, Color32::from_rgb(190, 148, 61))
     } else {
-        let stroke = egui::Stroke::new(1.4, Color32::from_rgb(112, 119, 126));
-        let page = egui::Rect::from_min_max(
-            rect.left_top() + egui::vec2(4.0, 2.0),
-            rect.right_bottom() - egui::vec2(4.0, 2.0),
-        );
-        painter.rect_stroke(
-            page,
-            egui::CornerRadius::same(2),
-            stroke,
-            egui::StrokeKind::Inside,
-        );
-        painter.line_segment(
-            [
-                page.left_top() + egui::vec2(3.0, 6.0),
-                page.left_top() + egui::vec2(page.width() - 3.0, 6.0),
-            ],
-            stroke,
-        );
-        painter.line_segment(
-            [
-                page.left_top() + egui::vec2(3.0, 10.0),
-                page.left_top() + egui::vec2(page.width() - 3.0, 10.0),
-            ],
-            stroke,
-        );
-    }
+        (phosphor::FILE, Color32::from_rgb(112, 119, 126))
+    };
+    ui.add_sized(
+        [20.0, 20.0],
+        egui::Label::new(RichText::new(icon).size(18.0).color(color)),
+    );
 }
 
 fn highlighted_name(name: &str, query: &str) -> egui::text::LayoutJob {
@@ -220,6 +172,10 @@ fn highlighted_name(name: &str, query: &str) -> egui::text::LayoutJob {
 
 impl SearchApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let mut fonts = egui::FontDefinitions::default();
+        egui_phosphor::add_to_fonts(&mut fonts, PhosphorVariant::Regular);
+        cc.egui_ctx.set_fonts(fonts);
+
         let mut visuals = egui::Visuals::light();
         visuals.panel_fill = CANVAS;
         visuals.window_fill = SURFACE;
@@ -587,7 +543,10 @@ impl SearchApp {
                         egui::TextEdit::singleline(&mut draft.archive_directory)
                             .desired_width(360.0),
                     );
-                    if ui.button("Browse…").clicked() {
+                    if ui
+                        .button(format!("{}  Browse…", phosphor::FOLDER_OPEN))
+                        .clicked()
+                    {
                         if let Some(path) = rfd::FileDialog::new()
                             .set_directory(draft.archive_path())
                             .pick_folder()
@@ -601,7 +560,7 @@ impl SearchApp {
                 ui.label("Editor application or script");
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut draft.editor_path).desired_width(360.0));
-                    if ui.button("Browse…").clicked() {
+                    if ui.button(format!("{}  Browse…", phosphor::FILE)).clicked() {
                         let mut dialog = rfd::FileDialog::new();
                         if !draft.editor().as_os_str().is_empty() {
                             if let Some(name) =
@@ -817,8 +776,13 @@ impl eframe::App for SearchApp {
                             query_changed = search.changed();
 
                             if !self.query.is_empty() {
-                                let clear =
-                                    ui.add_sized([24.0, 26.0], egui::Button::new("×").frame(false));
+                                let clear = ui.add_sized(
+                                    [24.0, 26.0],
+                                    egui::Button::new(
+                                        RichText::new(phosphor::X).size(14.0).color(MUTED),
+                                    )
+                                    .frame(false),
+                                );
                                 if clear.clicked() {
                                     self.query.clear();
                                     query_changed = true;
@@ -856,7 +820,9 @@ impl eframe::App for SearchApp {
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let settings = ui.button("⚙").on_hover_text("Settings");
+                        let settings = ui
+                            .button(RichText::new(phosphor::GEAR).size(16.0).color(MUTED))
+                            .on_hover_text("Settings");
                         if settings.clicked() {
                             self.settings_draft = Some(self.config.clone());
                             self.settings_open = true;
@@ -906,7 +872,7 @@ impl eframe::App for SearchApp {
                                                 .truncate(),
                                             );
                                         });
-                                        ui.menu_button("⋯", |ui| {
+                                        ui.menu_button(phosphor::DOTS_THREE_VERTICAL, |ui| {
                                             if ui.button("Remove location").clicked() {
                                                 remove_location = Some(index);
                                                 ui.close();
@@ -916,7 +882,10 @@ impl eframe::App for SearchApp {
                                 }
 
                                 ui.separator();
-                                if ui.button("+  Add location").clicked() {
+                                if ui
+                                    .button(format!("{}  Add location", phosphor::PLUS))
+                                    .clicked()
+                                {
                                     add_location = true;
                                     ui.close();
                                 }
@@ -933,7 +902,7 @@ impl eframe::App for SearchApp {
                 if let Some(error) = self.error.clone() {
                     ui.horizontal(|ui| {
                         ui.colored_label(RED, error);
-                        if ui.small_button("×").clicked() {
+                        if ui.small_button(phosphor::X).clicked() {
                             self.error = None;
                         }
                     });
@@ -1072,7 +1041,7 @@ impl eframe::App for SearchApp {
                 ui.horizontal(|ui| {
                     if let Some((message, expires)) = &self.feedback {
                         if Instant::now() < *expires {
-                            ui.label(RichText::new("✓").color(GREEN).strong());
+                            ui.label(RichText::new(phosphor::CHECK).color(GREEN).strong());
                             ui.label(RichText::new(message).color(GREEN).small());
                         } else {
                             ui.label(RichText::new(&self.status).color(MUTED).small());
