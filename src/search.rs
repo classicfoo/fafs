@@ -93,7 +93,13 @@ pub fn scan(
         }
     }
 
-    results.sort_by(|left, right| right.modified.cmp(&left.modified));
+    results.sort_by(|left, right| {
+        right
+            .modified
+            .cmp(&left.modified)
+            .then_with(|| left.name.cmp(&right.name))
+            .then_with(|| left.path.cmp(&right.path))
+    });
     Ok(results)
 }
 

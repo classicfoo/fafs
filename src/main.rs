@@ -272,6 +272,9 @@ impl SearchApp {
         style.spacing.interact_size = egui::vec2(32.0, 28.0);
         cc.egui_ctx.set_style_of(egui::Theme::Light, style);
         cc.egui_ctx.set_theme(egui::Theme::Light);
+        cc.egui_ctx.options_mut(|options| {
+            options.input_options.max_double_click_delay = 0.5;
+        });
 
         let (search_tx, search_rx) = mpsc::channel();
         let (config, warning) = AppConfig::load();
@@ -794,11 +797,22 @@ impl eframe::App for SearchApp {
                                     .id(search_id)
                                     .frame(egui::Frame::NONE)
                                     .margin(egui::Margin::symmetric(0, 0))
+                                    .align(egui::Align2::LEFT_CENTER)
                                     .hint_text("Search files and folders"),
                             );
                             if !self.search_focus_requested {
                                 search.request_focus();
                                 self.search_focus_requested = true;
+                            }
+                            if search.gained_focus()
+                                && ui.input(|input| input.key_pressed(Key::Tab))
+                                && let Some(mut state) =
+                                    egui::text_edit::TextEdit::load_state(ui.ctx(), search.id)
+                            {
+                                state.cursor.set_char_range(Some(
+                                    egui::text::CCursorRange::select_all_str(&self.query),
+                                ));
+                                state.store(ui.ctx(), search.id);
                             }
                             query_changed = search.changed();
 
@@ -972,13 +986,11 @@ impl eframe::App for SearchApp {
                                             continue;
                                         };
                                         let selected = self.selected.as_ref() == Some(&item.path);
-                                        let (rect, response) = ui.allocate_exact_size(
-                                            egui::vec2(ui.available_width(), 44.0),
-                                            egui::Sense::click(),
-                                        );
+                                        let (_, rect) = ui
+                                            .allocate_space(egui::vec2(ui.available_width(), 44.0));
                                         let row_fill = if selected {
                                             Color32::from_rgb(238, 238, 238)
-                                        } else if response.hovered() {
+                                        } else if ui.rect_contains_pointer(rect) {
                                             Color32::from_rgb(246, 246, 246)
                                         } else {
                                             Color32::TRANSPARENT
@@ -1022,6 +1034,14 @@ impl eframe::App for SearchApp {
                                             );
                                         });
 
+                                        let response = ui.interact(
+                                            rect,
+                                            ui.make_persistent_id((
+                                                "search-result-row",
+                                                &item.path,
+                                            )),
+                                            egui::Sense::click(),
+                                        );
                                         if response.clicked() {
                                             self.selected = Some(item.path.clone());
                                         }
