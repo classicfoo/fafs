@@ -67,18 +67,20 @@ pub fn open_with_editor(path: &Path, editor: &Path) -> Result<(), String> {
 }
 
 pub fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
+    let directory = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+
     #[cfg(windows)]
-    let result = Command::new("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn();
+    let result = Command::new("explorer.exe").arg(directory).spawn();
 
     #[cfg(target_os = "linux")]
-    let result = Command::new("xdg-open")
-        .arg(path.parent().unwrap_or(path))
-        .spawn();
+    let result = Command::new("xdg-open").arg(directory).spawn();
 
     #[cfg(target_os = "macos")]
-    let result = Command::new("open").arg("-R").arg(path).spawn();
+    let result = Command::new("open").arg(directory).spawn();
 
     result
         .map(|_| ())

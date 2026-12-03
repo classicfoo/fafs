@@ -14,7 +14,7 @@ Download the latest portable [Search.exe](https://github.com/classicfoo/fafs/rel
 - All, Folders, and Files filters.
 - Keyboard-first result navigation with the arrow keys and Enter to open the selected item.
 - Open an item with its default application by double-clicking or pressing Enter.
-- Right-click actions for copying a path or quoted filename, revealing an item in the file manager, opening a text file with an editor, touching its modification time, renaming, converting spaces to lowercase underscores, archiving, and moving it to the system recycle bin/trash.
+- Right-click actions for copying a path or quoted filename, opening an item's directory in the file manager, opening a text file with an editor, touching its modification time, renaming, converting spaces to lowercase underscores, archiving, and moving it to the system recycle bin/trash.
 - Copy a file or folder directly to the clipboard on Windows.
 - Multiple search roots with per-directory inclusion controls, plus archive folder, editor, and result type settings saved in the operating system's per-user configuration directory.
 - F2 renames the selected item. Ctrl+Backspace removes the previous word from the search field.
