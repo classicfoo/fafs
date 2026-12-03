@@ -829,16 +829,21 @@ impl eframe::App for SearchApp {
                         (SearchType::Files, "Files"),
                     ] {
                         let selected = self.config.search_type == search_type;
-                        if ui
-                            .add(
-                                egui::Button::new(label)
-                                    .selected(selected)
-                                    .frame(false)
-                                    .corner_radius(egui::CornerRadius::same(5)),
-                            )
-                            .clicked()
-                            && !selected
-                        {
+                        let response = ui.add(
+                            egui::Button::new(label)
+                                .selected(selected)
+                                .frame(false)
+                                .corner_radius(egui::CornerRadius::same(5)),
+                        );
+                        if selected {
+                            let rect = response.rect;
+                            ui.painter().hline(
+                                rect.x_range(),
+                                rect.max.y - 1.0,
+                                egui::Stroke::new(2.0, BLUE),
+                            );
+                        }
+                        if response.clicked() && !selected {
                             self.config.search_type = search_type;
                             filter_changed = true;
                         }
