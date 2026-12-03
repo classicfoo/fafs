@@ -1079,14 +1079,6 @@ impl eframe::App for SearchApp {
                     } else {
                         ui.label(RichText::new(&self.status).color(MUTED).small());
                     }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("↑↓ Navigate  ·  Enter Open  ·  F2 Rename")
-                                .color(MUTED)
-                                .size(11.0),
-                        );
-                    });
                 });
             });
 
@@ -1126,12 +1118,6 @@ impl eframe::App for SearchApp {
             } else if ctx.input(|input| input.key_pressed(Key::ArrowUp)) {
                 self.move_selection(-1);
                 self.scroll_to_path = self.selected.clone();
-            }
-
-            if ctx.input(|input| input.key_pressed(Key::F2))
-                && let Some(item) = self.selected_result()
-            {
-                self.queue_action(FileActionKind::Rename, item.path);
             }
 
             if ctx.input(|input| input.key_pressed(Key::Enter)) {
