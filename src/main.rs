@@ -867,69 +867,70 @@ impl eframe::App for SearchApp {
                             .filter(|root| root.enabled)
                             .count();
                         let root_count = self.config.search_roots.len();
-                        ui.menu_button(
-                            format!("{enabled_count} of {root_count} locations"),
-                            |ui| {
-                                ui.set_min_width(340.0);
-                                ui.label(RichText::new("Search locations").strong());
-                                ui.separator();
+                        egui::containers::menu::MenuButton::new(format!(
+                            "{enabled_count} of {root_count} locations",
+                        ))
+                        .config(
+                            egui::containers::menu::MenuConfig::new()
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                        )
+                        .ui(ui, |ui| {
+                            ui.set_min_width(340.0);
+                            ui.label(RichText::new("Search locations").strong());
+                            ui.separator();
 
-                                if self.config.search_roots.is_empty() {
-                                    ui.label(
-                                        RichText::new("No locations added yet")
-                                            .color(MUTED)
-                                            .small(),
-                                    );
-                                }
+                            if self.config.search_roots.is_empty() {
+                                ui.label(
+                                    RichText::new("No locations added yet").color(MUTED).small(),
+                                );
+                            }
 
-                                for (index, root) in self.config.search_roots.iter_mut().enumerate()
-                                {
-                                    let display_name = root
-                                        .search_path()
-                                        .file_name()
-                                        .map(|name| name.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| root.path.clone());
-                                    let path = root.path.clone();
-                                    ui.horizontal(|ui| {
-                                        ui.scope(|ui| {
-                                            let checkbox_stroke =
-                                                egui::Stroke::new(1.0, CHECKBOX_BORDER);
-                                            let widgets = &mut ui.visuals_mut().widgets;
-                                            widgets.inactive.bg_stroke = checkbox_stroke;
-                                            widgets.hovered.bg_stroke = checkbox_stroke;
-                                            widgets.active.bg_stroke = checkbox_stroke;
-                                            if ui.checkbox(&mut root.enabled, "").changed() {
-                                                roots_changed = true;
-                                            }
-                                        });
-                                        ui.vertical(|ui| {
-                                            ui.add(egui::Label::new(display_name).truncate());
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&path).color(MUTED).small(),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-                                        ui.menu_button(phosphor::DOTS_THREE_VERTICAL, |ui| {
-                                            if ui.button("Remove location").clicked() {
-                                                remove_location = Some(index);
-                                                ui.close();
-                                            }
-                                        });
+                            for (index, root) in self.config.search_roots.iter_mut().enumerate() {
+                                let display_name = root
+                                    .search_path()
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| root.path.clone());
+                                let path = root.path.clone();
+                                ui.horizontal(|ui| {
+                                    ui.scope(|ui| {
+                                        let checkbox_stroke =
+                                            egui::Stroke::new(1.0, CHECKBOX_BORDER);
+                                        let widgets = &mut ui.visuals_mut().widgets;
+                                        widgets.inactive.bg_stroke = checkbox_stroke;
+                                        widgets.hovered.bg_stroke = checkbox_stroke;
+                                        widgets.active.bg_stroke = checkbox_stroke;
+                                        if ui.checkbox(&mut root.enabled, "").changed() {
+                                            roots_changed = true;
+                                        }
                                     });
-                                }
+                                    ui.vertical(|ui| {
+                                        ui.add(egui::Label::new(display_name).truncate());
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&path).color(MUTED).small(),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                    ui.menu_button(phosphor::DOTS_THREE_VERTICAL, |ui| {
+                                        if ui.button("Remove location").clicked() {
+                                            remove_location = Some(index);
+                                            ui.close();
+                                        }
+                                    });
+                                });
+                            }
 
-                                ui.separator();
-                                if ui
-                                    .button(format!("{}  Add location", phosphor::PLUS))
-                                    .clicked()
-                                {
-                                    add_location = true;
-                                    ui.close();
-                                }
-                            },
-                        );
+                            ui.separator();
+                            if ui
+                                .button(format!("{}  Add location", phosphor::PLUS))
+                                .clicked()
+                            {
+                                add_location = true;
+                                ui.close();
+                            }
+                        });
                         ui.add_space(5.0);
                         paint_item_icon(ui, true);
                     });
