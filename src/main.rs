@@ -22,6 +22,7 @@ use std::{
 const CANVAS: Color32 = Color32::from_rgb(255, 255, 255);
 const SURFACE: Color32 = Color32::WHITE;
 const BORDER: Color32 = Color32::from_rgb(220, 220, 220);
+const CHECKBOX_BORDER: Color32 = Color32::from_rgb(156, 156, 156);
 const FOREGROUND: Color32 = Color32::from_rgb(31, 35, 40);
 const MUTED: Color32 = Color32::from_rgb(104, 104, 104);
 const BLUE: Color32 = Color32::from_rgb(94, 105, 112);
@@ -890,9 +891,17 @@ impl eframe::App for SearchApp {
                                         .unwrap_or_else(|| root.path.clone());
                                     let path = root.path.clone();
                                     ui.horizontal(|ui| {
-                                        if ui.checkbox(&mut root.enabled, "").changed() {
-                                            roots_changed = true;
-                                        }
+                                        ui.scope(|ui| {
+                                            let checkbox_stroke =
+                                                egui::Stroke::new(1.0, CHECKBOX_BORDER);
+                                            let widgets = &mut ui.visuals_mut().widgets;
+                                            widgets.inactive.bg_stroke = checkbox_stroke;
+                                            widgets.hovered.bg_stroke = checkbox_stroke;
+                                            widgets.active.bg_stroke = checkbox_stroke;
+                                            if ui.checkbox(&mut root.enabled, "").changed() {
+                                                roots_changed = true;
+                                            }
+                                        });
                                         ui.vertical(|ui| {
                                             ui.add(egui::Label::new(display_name).truncate());
                                             ui.add(
